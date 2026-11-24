@@ -105,13 +105,11 @@ extension InAppModalViewController: WKNavigationDelegate, WKScriptMessageHandler
             return decisionHandler(.allow)
         }
 
-        
-
-        // If matches `postles` deeplink path
-        if url.absoluteString.starts(with: "postles://") {
+        // `parcelvoy://` is the pre-rename scheme; existing templates still use it
+        if let scheme = url.scheme?.lowercased(), scheme == "postles" || scheme == "parcelvoy" {
             decisionHandler(.cancel)
 
-            if url.absoluteString == "postles://dismiss" {
+            if url.host?.lowercased() == "dismiss" {
                 return processAction(action: .dismiss)
             }
 
