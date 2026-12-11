@@ -50,6 +50,7 @@ public class Postles {
         }
     }
 
+    public static let defaultInAppCacheMaxAge: TimeInterval = 5 * 60
     private static let inAppFetchThrottle: TimeInterval = 30
 
     var network: NetworkManager?
@@ -98,9 +99,10 @@ public class Postles {
         apiKey: String,
         urlEndpoint: String,
         inAppDelegate: InAppDelegate? = nil,
+        inAppCacheMaxAge: TimeInterval = Postles.defaultInAppCacheMaxAge,
         launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Postles {
-        return Self.shared.initialize(apiKey: apiKey, urlEndpoint: urlEndpoint, inAppDelegate: inAppDelegate, launchOptions: launchOptions)
+        return Self.shared.initialize(apiKey: apiKey, urlEndpoint: urlEndpoint, inAppDelegate: inAppDelegate, inAppCacheMaxAge: inAppCacheMaxAge, launchOptions: launchOptions)
     }
 
     @discardableResult
@@ -108,12 +110,14 @@ public class Postles {
         apiKey: String,
         urlEndpoint: String,
         inAppDelegate: InAppDelegate? = nil,
+        inAppCacheMaxAge: TimeInterval = Postles.defaultInAppCacheMaxAge,
         launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Postles {
         return self.initialize(config: Config(
             apiKey: apiKey,
             urlEndpoint: urlEndpoint,
-            inAppDelegate: inAppDelegate
+            inAppDelegate: inAppDelegate,
+            inAppCacheMaxAge: inAppCacheMaxAge
         ), launchOptions: launchOptions)
     }
 
@@ -128,6 +132,7 @@ public class Postles {
     }
 
     private func boot() {
+        self.notificationCache.markStale()
         self.observeForeground()
         if inAppDelegate?.autoShow == true {
             Task { @MainActor in
@@ -147,6 +152,7 @@ public class Postles {
 
         self.foregroundObservers = names.map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.notificationCache.markStale()
                 guard let self, self.inAppDelegate?.autoShow == true else { return }
                 Task { @MainActor in
                     await self.showLatestNotificationIfNeeded()
@@ -279,7 +285,7 @@ public class Postles {
     /// Cached unread notifications listing `screen`, refreshed first when the cache is empty or stale
     public func getNotifications(screen: String) async throws -> [PostlesNotification] {
         self.checkInit()
-        if self.notificationCache.needsSync() {
+        if self.notificationCache.needsSync(maxAge: self.config?.inAppCacheMaxAge ?? Postles.defaultInAppCacheMaxAge) {
             try await self.syncNotifications()
         }
         return self.notificationCache.notifications(screen: screen)
@@ -561,6 +567,7 @@ public class Postles {
         if userInfo["postles"] == nil {
             return false
         }
+        self.notificationCache.markStale()
 
         /// Silent notifications exist only to trigger the in-app check, so they always fetch
         if let silentNotification = userInfo["aps"] as? [String: AnyObject],

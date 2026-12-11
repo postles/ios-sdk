@@ -5,6 +5,7 @@ public struct Config {
     let apiKey: String
     let urlEndpoint: String
     let inAppDelegate: InAppDelegate?
+    var inAppCacheMaxAge: TimeInterval = Postles.defaultInAppCacheMaxAge
 }
 
 public class NetworkError: Error { }

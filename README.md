@@ -128,7 +128,7 @@ let notifications = try await Postles.shared.getNotifications(screen: "home")
 
 Names are compared without case or surrounding spaces. A screen lookup returns only notifications listing that screen; notifications with no screens are left out. Each notification exposes its list as `notification.content.screens`.
 
-Screen lookups read an on-device cache of up to 100 unread notifications, so most calls make no request. The cache refreshes when it is empty or older than 15 minutes, and on every `getNofications()` or `showLatestNotification()` call, which still return everything, scoped or not. A consumed notification leaves the cache straight away; if marking it read fails, the SDK retries on the next fetch. `reset()` and a change of user clear the cache.
+Screen lookups read an on-device cache of up to 100 unread notifications, so most calls make no request. The next screen lookup refreshes the cache when the app launches or comes to the foreground, when any Postles push arrives, and when the cache is older than 5 minutes; pass `inAppCacheMaxAge` to `initialize` to change that. Every `getNofications()` or `showLatestNotification()` call also refreshes it, and those still return everything, scoped or not. A consumed notification leaves the cache straight away; if marking it read fails, the SDK retries on the next fetch. `reset()` and a change of user clear the cache.
 
 ### Preference Center
 Read and modify a user's topic preferences directly through SDK methods. No UI is included, so you can build your own preference center (or manage preferences programmatically). The user must be identified first (via `identify`).

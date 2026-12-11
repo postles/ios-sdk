@@ -59,6 +59,20 @@ final class NotificationCacheTests: XCTestCase {
         XCTAssertEqual(home.map(\.id), [1])
     }
 
+    func testLaunchRefreshesFreshCache() async throws {
+        serve([notification(id: 1, screens: ["home"])])
+        _ = try await postles.getNotifications(screen: "home")
+
+        postles.initialize(config: Config(apiKey: "pk_test", urlEndpoint: "https://postles.test", inAppDelegate: nil))
+        postles.network?.urlSession = StubURLProtocol.session
+        serve([notification(id: 1, screens: ["home"]), notification(id: 2, screens: ["home"])])
+        StubURLProtocol.requests = []
+        let matches = try await postles.getNotifications(screen: "home")
+
+        XCTAssertEqual(matches.map(\.id), [1, 2])
+        XCTAssertEqual(requestLog, ["GET /api/client/notifications"])
+    }
+
     func testExpiredNotificationIsNotReturned() async throws {
         let hoursFromNow = { (hours: Double) in DateFormatter.jsonDateFormat.string(from: Date().addingTimeInterval(hours * 3600)) }
         serve([

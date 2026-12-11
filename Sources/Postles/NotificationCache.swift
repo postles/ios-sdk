@@ -2,7 +2,6 @@ import Foundation
 
 final class NotificationCache {
 
-    static let maxAge: TimeInterval = 15 * 60
     static let syncLimit = 100
 
     private enum StoreKey: String {
@@ -30,12 +29,12 @@ final class NotificationCache {
         locked { pendingIds }
     }
 
-    func needsSync(now: Date = Date()) -> Bool {
+    func needsSync(maxAge: TimeInterval, now: Date = Date()) -> Bool {
         locked {
             guard let fetchedAt = store?.object(forKey: StoreKey.notificationsFetchedAt.rawValue) as? Date,
                   let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else { return true }
             let age = now.timeIntervalSince(fetchedAt)
-            return age < 0 || age >= Self.maxAge
+            return age < 0 || age >= maxAge
         }
     }
 
@@ -60,6 +59,12 @@ final class NotificationCache {
             } else {
                 store?.removeObject(forKey: StoreKey.notificationsFetchedAt.rawValue)
             }
+        }
+    }
+
+    func markStale() {
+        locked {
+            store?.removeObject(forKey: StoreKey.notificationsFetchedAt.rawValue)
         }
     }
 
