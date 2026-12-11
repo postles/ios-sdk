@@ -8,9 +8,17 @@ class NetworkManager {
         self.config = config
     }
 
-    func get<T: Decodable> (path: String, user: Alias) async throws -> T {
-        let request = self.request(path: path, method: "GET", headers: Self.headers(for: user))
-        return try await self.process(request: request)
+    func get<T: Decodable> (path: String, user: Alias, cursor: String? = nil) async throws -> T {
+        let data = try await self.getData(path: path, user: user, cursor: cursor)
+        return try JSONDecoder.postles.decode(T.self, from: data)
+    }
+
+    func getData(path: String, user: Alias, cursor: String? = nil) async throws -> Data {
+        let query = cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []
+        let request = self.request(path: path, method: "GET", headers: Self.headers(for: user), query: query)
+        let data: Data? = try await self.process(request: request)
+        guard let data else { throw URLError(.badServerResponse) }
+        return data
     }
 
     func post(path: String, object: Encodable, handler: ((Error?) -> Void)? = nil) {
@@ -47,7 +55,7 @@ class NetworkManager {
     }
 
     func process(request: URLRequest) async throws -> Data? {
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await self.urlSession.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
@@ -93,9 +101,14 @@ class NetworkManager {
         path: String,
         method: String,
         headers: [String: String?] = [:],
+        query: [URLQueryItem] = [],
         object: Encodable? = nil
     ) -> URLRequest {
-        let url = URL(string: "\(config.urlEndpoint)/api/client/\(path)")!
+        var url = URL(string: "\(config.urlEndpoint)/api/client/\(path)")!
+        if !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.queryItems = (components.queryItems ?? []) + query
+            url = components.url ?? url
+        }
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

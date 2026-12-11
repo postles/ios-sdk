@@ -5,6 +5,7 @@ public struct Config {
     let apiKey: String
     let urlEndpoint: String
     let inAppDelegate: InAppDelegate?
+    var inAppCacheMaxAge: TimeInterval = Postles.defaultInAppCacheMaxAge
 }
 
 public class NetworkError: Error { }
@@ -247,6 +248,22 @@ public protocol NotificationContent {
     var readOnShow: Bool? { get }
     var custom: [String: String]? { get }
     var context: [String: String]? { get }
+    var screens: [String] { get }
+}
+
+extension NotificationContent {
+    public var screens: [String] { [] }
+
+    func isShown(on screen: String) -> Bool {
+        let name = screen.normalizedScreenName
+        return screens.contains { $0.normalizedScreenName == name }
+    }
+}
+
+extension String {
+    var normalizedScreenName: String {
+        trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
 }
 
 public struct BannerNotification: NotificationContent, Decodable {
@@ -255,6 +272,26 @@ public struct BannerNotification: NotificationContent, Decodable {
     public let readOnShow: Bool?
     public let custom: [String: String]?
     public let context: [String: String]?
+    public let screens: [String]
+
+    enum CodingKeys: CodingKey {
+        case title
+        case body
+        case readOnShow
+        case custom
+        case context
+        case screens
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.body = try container.decode(String.self, forKey: .body)
+        self.readOnShow = try container.decodeIfPresent(Bool.self, forKey: .readOnShow)
+        self.custom = try container.decodeIfPresent([String: String].self, forKey: .custom)
+        self.context = try container.decodeIfPresent([String: String].self, forKey: .context)
+        self.screens = try container.decodeIfPresent([String].self, forKey: .screens) ?? []
+    }
 }
 
 public struct AlertNotification: NotificationContent, Decodable {
@@ -264,6 +301,28 @@ public struct AlertNotification: NotificationContent, Decodable {
     public let readOnShow: Bool?
     public let custom: [String: String]?
     public let context: [String: String]?
+    public let screens: [String]
+
+    enum CodingKeys: CodingKey {
+        case title
+        case body
+        case image
+        case readOnShow
+        case custom
+        case context
+        case screens
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.body = try container.decode(String.self, forKey: .body)
+        self.image = try container.decodeIfPresent(String.self, forKey: .image)
+        self.readOnShow = try container.decodeIfPresent(Bool.self, forKey: .readOnShow)
+        self.custom = try container.decodeIfPresent([String: String].self, forKey: .custom)
+        self.context = try container.decodeIfPresent([String: String].self, forKey: .context)
+        self.screens = try container.decodeIfPresent([String].self, forKey: .screens) ?? []
+    }
 }
 
 public struct HtmlNotification: NotificationContent, Decodable {
@@ -273,6 +332,7 @@ public struct HtmlNotification: NotificationContent, Decodable {
     public let readOnShow: Bool?
     public let custom: [String: String]?
     public let context: [String: String]?
+    public let screens: [String]
 
     enum CodingKeys: CodingKey {
         case title
@@ -280,6 +340,7 @@ public struct HtmlNotification: NotificationContent, Decodable {
         case html
         case readOnShow
         case custom
+        case screens
     }
 
     public init(from decoder: any Decoder) throws {
@@ -288,6 +349,7 @@ public struct HtmlNotification: NotificationContent, Decodable {
         self.body = try container.decode(String.self, forKey: .body)
         self.html = try container.decode(String.self, forKey: .html)
         self.readOnShow = try container.decodeIfPresent(Bool.self, forKey: .readOnShow)
+        self.screens = try container.decodeIfPresent([String].self, forKey: .screens) ?? []
 
         let customProperties = try container.decodeIfPresent([String: Any].self, forKey: .custom)
         let contextProperties = customProperties?["context"] as? [String: Any]

@@ -30,5 +30,11 @@ class ViewController: UIViewController {
             await Postles.shared.showLatestNotification()
         }
     }
+
+    @IBAction func getHomeNotifications() {
+        Task { @MainActor in
+            await Postles.shared.showLatestNotification(screen: "home")
+        }
+    }
 }
 
