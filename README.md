@@ -117,6 +117,19 @@ public protocol InAppDelegate: AnyObject {
 
 If you would like to manually handle showing notifications, this can be achieved by turning `autoShow` to false and then calling `Postles.shared.showLatestNotification()`, which fetches immediately and ignores the 30 second limit.
 
+#### Screens
+A template can be restricted to named app screens, such as `home`. Ask for the notifications for the screen the user is on:
+
+```swift
+await Postles.shared.showLatestNotification(screen: "home")
+// or, to decide yourself
+let notifications = try await Postles.shared.getNotifications(screen: "home")
+```
+
+Names are compared without case or surrounding spaces. A screen lookup returns only notifications listing that screen; notifications with no screens are left out. Each notification exposes its list as `notification.content.screens`.
+
+Screen lookups read an on-device cache of up to 100 unread notifications, so most calls make no request. The cache refreshes when it is empty or older than 15 minutes, and on every `getNofications()` or `showLatestNotification()` call, which still return everything, scoped or not. A consumed notification leaves the cache straight away; if marking it read fails, the SDK retries on the next fetch. `reset()` and a change of user clear the cache.
+
 ### Preference Center
 Read and modify a user's topic preferences directly through SDK methods. No UI is included, so you can build your own preference center (or manage preferences programmatically). The user must be identified first (via `identify`).
 
@@ -201,6 +214,8 @@ Subscriptions were renamed to topics. The old names still work and behave the sa
 #### Helper Methods
 - `getNofications() async throws -> Page<PostlesNotification>`: Returns a page of notifications
 - `showLatestNotification() async`: Display the latest notification to the user
+- `getNotifications(screen: String) async throws -> [PostlesNotification]`: Returns the cached notifications for a screen
+- `showLatestNotification(screen: String) async`: Display the latest notification for a screen
 - `show(notification: PostlesNotification) async`: Display a provided notification to the user
 - `consume(notification: PostlesNotification) async`: Mark a notification as being read
 - `dismiss(notification: PostlesNotification) async`: Dismiss a notification if it is being displayed and mark it as being read
