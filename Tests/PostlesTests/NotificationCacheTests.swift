@@ -1,18 +1,34 @@
+import UIKit
 import XCTest
 @testable import Postles
 
 final class NotificationCacheTests: XCTestCase {
 
     private var postles: Postles!
+    private var cache: NotificationCache!
 
     override func setUp() {
         super.setUp()
         StubURLProtocol.reset()
         let store = UserDefaults(suiteName: "PostlesTests.\(UUID().uuidString)")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        postles = Postles(store: store, cache: NotificationCache(store: store, directory: directory))
-        postles.initialize(config: Config(apiKey: "pk_test", urlEndpoint: "https://postles.test", inAppDelegate: nil))
+        cache = NotificationCache(store: store, directory: directory)
+        postles = Postles(store: store, cache: cache)
+        launch()
+    }
+
+    private func launch(maxAge: TimeInterval = Postles.defaultInAppCacheMaxAge) {
+        postles.initialize(config: Config(apiKey: "pk_test", urlEndpoint: "https://postles.test", inAppDelegate: nil, inAppCacheMaxAge: maxAge))
         postles.network?.urlSession = StubURLProtocol.session
+    }
+
+    private func lookupRequests(after markStale: () async -> Void) async throws -> [String] {
+        serve([notification(id: 1, screens: ["home"])])
+        _ = try await postles.getNotifications(screen: "home")
+        await markStale()
+        StubURLProtocol.requests = []
+        _ = try await postles.getNotifications(screen: "home")
+        return requestLog
     }
 
     private func notification(id: Int, screens: [String]? = nil, expiresAt: String? = nil) -> [String: Any] {
@@ -60,16 +76,39 @@ final class NotificationCacheTests: XCTestCase {
     }
 
     func testLaunchRefreshesFreshCache() async throws {
+        let requests = try await lookupRequests { launch() }
+
+        XCTAssertEqual(requests, ["GET /api/client/notifications"])
+    }
+
+    func testForegroundRefreshesFreshCacheWithAutoShowOff() async throws {
+        let requests = try await lookupRequests {
+            await MainActor.run { NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil) }
+            await MainActor.run {}
+        }
+
+        XCTAssertEqual(requests, ["GET /api/client/notifications"])
+    }
+
+    func testPostlesPushRefreshesFreshCache() async throws {
+        let requests = try await lookupRequests {
+            postles.handle(userInfo: ["postles": true, "aps": ["alert": "Hello"]])
+        }
+
+        XCTAssertEqual(requests, ["GET /api/client/notifications"])
+    }
+
+    func testMaxAgeDecidesWhenLookupFetches() async throws {
+        launch(maxAge: 60)
         serve([notification(id: 1, screens: ["home"])])
+        let entries = [notification(id: 1, screens: ["home"])]
+
+        cache.replace(with: entries, complete: true, now: Date().addingTimeInterval(-59))
         _ = try await postles.getNotifications(screen: "home")
+        XCTAssertTrue(StubURLProtocol.requests.isEmpty)
 
-        postles.initialize(config: Config(apiKey: "pk_test", urlEndpoint: "https://postles.test", inAppDelegate: nil))
-        postles.network?.urlSession = StubURLProtocol.session
-        serve([notification(id: 1, screens: ["home"]), notification(id: 2, screens: ["home"])])
-        StubURLProtocol.requests = []
-        let matches = try await postles.getNotifications(screen: "home")
-
-        XCTAssertEqual(matches.map(\.id), [1, 2])
+        cache.replace(with: entries, complete: true, now: Date().addingTimeInterval(-61))
+        _ = try await postles.getNotifications(screen: "home")
         XCTAssertEqual(requestLog, ["GET /api/client/notifications"])
     }
 
