@@ -60,9 +60,10 @@ final class NotificationCacheTests: XCTestCase {
     }
 
     func testExpiredNotificationIsNotReturned() async throws {
+        let hoursFromNow = { (hours: Double) in DateFormatter.jsonDateFormat.string(from: Date().addingTimeInterval(hours * 3600)) }
         serve([
-            notification(id: 1, screens: ["home"], expiresAt: "2020-01-01T00:00:00.000Z"),
-            notification(id: 2, screens: ["home"]),
+            notification(id: 1, screens: ["home"], expiresAt: hoursFromNow(-3)),
+            notification(id: 2, screens: ["home"], expiresAt: hoursFromNow(3)),
         ])
 
         let matches = try await postles.getNotifications(screen: "home")
@@ -76,6 +77,7 @@ final class NotificationCacheTests: XCTestCase {
         let before = try await postles.getNotifications(screen: "home")
 
         await postles.consume(notification: try XCTUnwrap(before.first))
+        _ = try await postles.getNofications()
         let after = try await postles.getNotifications(screen: "home")
         XCTAssertEqual(after.map(\.id), [2])
 
