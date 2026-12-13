@@ -19,6 +19,9 @@ public class Postles {
 
     public var externalId: String? {
         didSet {
+            if externalId != oldValue {
+                self.notificationCache.clear()
+            }
             if externalId != nil {
                 self.store?.set(externalId, forKey: StoreKey.externalId.rawValue)
             } else {
@@ -28,6 +31,9 @@ public class Postles {
     }
     public var anonymousId: String {
         didSet {
+            if anonymousId != oldValue {
+                self.notificationCache.clear()
+            }
             self.store?.set(anonymousId, forKey: StoreKey.anonymousId.rawValue)
         }
     }
@@ -44,10 +50,12 @@ public class Postles {
         }
     }
 
+    public static let defaultInAppCacheMaxAge: TimeInterval = 5 * 60
     private static let inAppFetchThrottle: TimeInterval = 30
 
-    private var network: NetworkManager?
-    private var store = UserDefaults(suiteName: "Postles")
+    var network: NetworkManager?
+    private let store: UserDefaults?
+    private let notificationCache: NotificationCache
     private var lastInAppFetch: Date?
     private var foregroundObservers: [NSObjectProtocol] = []
 
@@ -60,7 +68,14 @@ public class Postles {
         Alias(anonymousId: self.anonymousId, externalId: self.externalId)
     }
 
-    public init() {
+    public convenience init() {
+        let store = UserDefaults(suiteName: "Postles")
+        self.init(store: store, cache: NotificationCache(store: store, directory: NotificationCache.defaultDirectory))
+    }
+
+    init(store: UserDefaults?, cache: NotificationCache) {
+        self.store = store
+        self.notificationCache = cache
         self.deviceId = UUID().uuidString
         self.externalId = self.store?.string(forKey: StoreKey.externalId.rawValue)
         if let anonymousId = self.store?.string(forKey: StoreKey.anonymousId.rawValue) {
@@ -84,9 +99,10 @@ public class Postles {
         apiKey: String,
         urlEndpoint: String,
         inAppDelegate: InAppDelegate? = nil,
+        inAppCacheMaxAge: TimeInterval = Postles.defaultInAppCacheMaxAge,
         launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Postles {
-        return Self.shared.initialize(apiKey: apiKey, urlEndpoint: urlEndpoint, inAppDelegate: inAppDelegate, launchOptions: launchOptions)
+        return Self.shared.initialize(apiKey: apiKey, urlEndpoint: urlEndpoint, inAppDelegate: inAppDelegate, inAppCacheMaxAge: inAppCacheMaxAge, launchOptions: launchOptions)
     }
 
     @discardableResult
@@ -94,12 +110,14 @@ public class Postles {
         apiKey: String,
         urlEndpoint: String,
         inAppDelegate: InAppDelegate? = nil,
+        inAppCacheMaxAge: TimeInterval = Postles.defaultInAppCacheMaxAge,
         launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Postles {
         return self.initialize(config: Config(
             apiKey: apiKey,
             urlEndpoint: urlEndpoint,
-            inAppDelegate: inAppDelegate
+            inAppDelegate: inAppDelegate,
+            inAppCacheMaxAge: inAppCacheMaxAge
         ), launchOptions: launchOptions)
     }
 
@@ -114,6 +132,7 @@ public class Postles {
     }
 
     private func boot() {
+        self.notificationCache.markStale()
         self.observeForeground()
         if inAppDelegate?.autoShow == true {
             Task { @MainActor in
@@ -133,6 +152,7 @@ public class Postles {
 
         self.foregroundObservers = names.map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.notificationCache.markStale()
                 guard let self, self.inAppDelegate?.autoShow == true else { return }
                 Task { @MainActor in
                     await self.showLatestNotificationIfNeeded()
@@ -251,9 +271,58 @@ public class Postles {
 
     public typealias Cursor = String
     public func getNofications() async throws -> Page<PostlesNotification> {
-        let user = Alias(anonymousId: self.anonymousId, externalId: self.externalId)
+        let user = self.user
         guard let network = self.network else { throw NetworkError() }
-        return try await network.get(path: "notifications", user: user)
+        await self.retryPendingConsumes(network: network, user: user)
+        let data = try await network.getData(path: "notifications", user: user)
+        let page = try JSONDecoder.postles.decode(Page<PostlesNotification>.self, from: data)
+        if self.isCurrent(user: user) {
+            self.notificationCache.replace(with: try NotificationCache.entries(from: data), complete: page.nextCursor == nil)
+        }
+        return page
+    }
+
+    /// Cached unread notifications listing `screen`, refreshed first when the cache is empty or stale
+    public func getNotifications(screen: String) async throws -> [PostlesNotification] {
+        self.checkInit()
+        if self.notificationCache.needsSync(maxAge: self.config?.inAppCacheMaxAge ?? Postles.defaultInAppCacheMaxAge) {
+            try await self.syncNotifications()
+        }
+        return self.notificationCache.notifications(screen: screen)
+    }
+
+    private func syncNotifications() async throws {
+        let user = self.user
+        guard let network = self.network else { throw NetworkError() }
+        await self.retryPendingConsumes(network: network, user: user)
+
+        var entries: [[String: Any]] = []
+        var cursor: Cursor?
+        repeat {
+            let data = try await network.getData(path: "notifications", user: user, cursor: cursor)
+            let page = try JSONDecoder.postles.decode(Page<PostlesNotification>.self, from: data)
+            entries += try NotificationCache.entries(from: data)
+            cursor = page.results.isEmpty ? nil : page.nextCursor
+        } while cursor != nil && entries.count < NotificationCache.syncLimit
+
+        if self.isCurrent(user: user) {
+            self.notificationCache.replace(with: Array(entries.prefix(NotificationCache.syncLimit)), complete: true)
+        }
+    }
+
+    private func retryPendingConsumes(network: NetworkManager, user: Alias) async {
+        for id in self.notificationCache.pendingConsumes {
+            do {
+                try await network.put(path: "notifications/\(id)", object: user)
+                self.notificationCache.removePendingConsume(id: id)
+            } catch {
+                continue
+            }
+        }
+    }
+
+    private func isCurrent(user: Alias) -> Bool {
+        user.anonymousId == self.anonymousId && user.externalId == self.externalId
     }
 
     /// Fetch the current user's topic preferences
@@ -374,20 +443,31 @@ public class Postles {
         await MainActor.run { self.lastInAppFetch = Date() }
         do {
             let notifications = try await self.getNofications()
-
-            // Run through all notifications to check if they should
-            // be displayed or not
-            for notification in notifications.results {
-                if let response = await self.inAppDelegate?.onNew(notification: notification) {
-                    switch response {
-                    case .show: await self.show(notification: notification)
-                    case .consume: await self.consume(notification: notification)
-                    case .skip: continue
-                    }
-                }
-            }
+            await self.offer(notifications: notifications.results)
         } catch {
             self.inAppDelegate?.onError(error: error, source: .getNotifications)
+        }
+    }
+
+    /// Runs the `InAppDelegate.onNew` flow over the notifications for `screen`
+    public func showLatestNotification(screen: String) async {
+        do {
+            let notifications = try await self.getNotifications(screen: screen)
+            await self.offer(notifications: notifications)
+        } catch {
+            self.inAppDelegate?.onError(error: error, source: .getNotifications)
+        }
+    }
+
+    private func offer(notifications: [PostlesNotification]) async {
+        for notification in notifications {
+            if let response = await self.inAppDelegate?.onNew(notification: notification) {
+                switch response {
+                case .show: await self.show(notification: notification)
+                case .consume: await self.consume(notification: notification)
+                case .skip: continue
+                }
+            }
         }
     }
 
@@ -423,9 +503,11 @@ public class Postles {
     }
 
     public func consume(notification: PostlesNotification) async {
+        self.notificationCache.remove(id: notification.id)
         do {
-            try await self.network?.put(path: "notifications/\(notification.id)", object: Alias(anonymousId: anonymousId, externalId: externalId))
+            try await self.network?.put(path: "notifications/\(notification.id)", object: self.user)
         } catch let error {
+            self.notificationCache.addPendingConsume(id: notification.id)
             self.inAppDelegate?.onError(error: error, source: .consumeNotification)
         }
     }
@@ -485,6 +567,7 @@ public class Postles {
         if userInfo["postles"] == nil {
             return false
         }
+        self.notificationCache.markStale()
 
         /// Silent notifications exist only to trigger the in-app check, so they always fetch
         if let silentNotification = userInfo["aps"] as? [String: AnyObject],
