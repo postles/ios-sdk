@@ -3,11 +3,11 @@ import XCTest
 
 final class EventTests: XCTestCase {
 
-    private let network = NetworkManager(config: Config(apiKey: "pk_test", urlEndpoint: "https://postles.test", inAppDelegate: nil))
+    private let network = NetworkManager(config: Config(apiKey: "pk_test", urlEndpoint: "https://postles.test", inAppDelegate: nil))!
 
     private func sentEvent(geo: EventLocation?) throws -> [String: Any] {
         let event = Event(name: "opened", anonymousId: "anon-1", externalId: nil, data: [:], geo: geo)
-        let body = try XCTUnwrap(network.request(path: "events", method: "POST", object: [event]).httpBody)
+        let body = try XCTUnwrap(try network.request(path: "events", method: "POST", object: [event]).httpBody)
         let events = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [[String: Any]])
         return try XCTUnwrap(events.first)
     }

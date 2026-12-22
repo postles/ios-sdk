@@ -5,7 +5,7 @@ Installing the Postles iOS SDK will provide you with user identification, deepli
 
 ### Version Information
 - The Postles iOS SDK supports
-  - iOS 12.0+
+  - iOS 13.0+
   - Mac Catalyst 13.0+
 - Xcode 13.2.1 (13C100) or newer
 
@@ -26,6 +26,8 @@ Then you can initialize the library:
 ```swift
 Postles.initialize(apiKey: "API_KEY", urlEndpoint: "URL_ENDPOINT")
 ```
+
+Release builds only accept an `https` endpoint. With any other endpoint the SDK sends nothing. Debug builds also accept `http`, for a local server.
 
 ### Identify
 You can handle the user identity of your users by using the `identify` method. This method works in combination either/or associate a given user to your internal user ID (`external_id`) or to associate attributes (traits) to the user. By default all events and traits are associated with an anonymous ID until a user is identified with an `external_id`. From that point moving forward, all updates to the user and events will be associated to your provider identifier.
@@ -246,6 +248,18 @@ func application(_ application: UIApplication, continue userActivity: NSUserActi
 ```
 
 Postles links will now be automatically read and opened in your application.
+
+A link counts as a Postles link only when its scheme, host and port match the `urlEndpoint` you initialized with and its path is `/c`. The SDK opens the destination in the link's `r` parameter only when it uses `https`. To allow a custom scheme, such as `myapp://` links into your own app, list it in `allowedSchemes`:
+
+```swift
+Postles.initialize(
+    apiKey: "API_KEY",
+    urlEndpoint: "URL_ENDPOINT",
+    allowedSchemes: ["myapp"]
+)
+```
+
+Any other destination is ignored and `handle(universalLink:)` returns `false`.
 
 ## Example
 

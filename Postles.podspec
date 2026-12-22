@@ -8,7 +8,7 @@
 
 Pod::Spec.new do |s|
   s.name             = 'Postles'
-  s.version          = '1.1.0'
+  s.version          = '1.2.0'
   s.summary          = 'A short description of Postles.'
 
 # This description is used to generate tags and improve search results.
@@ -27,7 +27,7 @@ TODO: Add long description of the pod here.
   s.author           = { 'Chris Anderson' => 'chris@hallow.app' }
   s.source           = { :git => 'https://github.com/postles/ios-sdk.git', :tag => s.version.to_s }
 
-  s.ios.deployment_target = '10.0'
+  s.ios.deployment_target = '13.0'
 
   s.source_files = 'Sources/**/*'
 
