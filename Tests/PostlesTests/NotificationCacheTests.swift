@@ -13,7 +13,7 @@ final class NotificationCacheTests: XCTestCase {
         let store = UserDefaults(suiteName: "PostlesTests.\(UUID().uuidString)")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         cache = NotificationCache(store: store, directory: directory)
-        postles = Postles(store: store, cache: cache)
+        postles = Postles(store: store, cache: cache, keychain: Keychain(service: "PostlesTests.\(UUID().uuidString)"))
         launch()
     }
 

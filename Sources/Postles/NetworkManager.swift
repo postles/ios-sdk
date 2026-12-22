@@ -4,8 +4,19 @@ class NetworkManager {
     var urlSession = URLSession.shared
 
     private let config: Config
-    init(config: Config) {
+
+    init?(config: Config) {
+        guard let endpoint = URL(string: config.urlEndpoint), Self.isAllowed(endpoint: endpoint) else { return nil }
         self.config = config
+    }
+
+    static func isAllowed(endpoint: URL) -> Bool {
+        guard endpoint.host != nil, let scheme = endpoint.scheme?.lowercased() else { return false }
+        #if DEBUG
+        return scheme == "https" || scheme == "http"
+        #else
+        return scheme == "https"
+        #endif
     }
 
     func get<T: Decodable> (path: String, user: Alias, cursor: String? = nil) async throws -> T {
@@ -15,14 +26,20 @@ class NetworkManager {
 
     func getData(path: String, user: Alias, cursor: String? = nil) async throws -> Data {
         let query = cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []
-        let request = self.request(path: path, method: "GET", headers: Self.headers(for: user), query: query)
+        let request = try self.request(path: path, method: "GET", headers: Self.headers(for: user), query: query)
         let data: Data? = try await self.process(request: request)
         guard let data else { throw URLError(.badServerResponse) }
         return data
     }
 
     func post(path: String, object: Encodable, handler: ((Error?) -> Void)? = nil) {
-        let request = self.request(path: path, method: "POST", object: object)
+        let request: URLRequest
+        do {
+            request = try self.request(path: path, method: "POST", object: object)
+        } catch {
+            handler?(error)
+            return
+        }
         self.process(request: request) { (result: Result<Data?, Error>) in
             switch result {
             case .failure(let error): handler?(error)
@@ -32,13 +49,13 @@ class NetworkManager {
     }
 
     func post<T: Decodable>(path: String, object: Encodable) async throws -> T {
-        let request = self.request(path: path, method: "POST", object: object)
+        let request = try self.request(path: path, method: "POST", object: object)
         return try await self.process(request: request)
     }
 
     @discardableResult func put(path: String, object: Encodable, user: Alias? = nil) async throws -> Data? {
         let headers: [String: String?] = user.map { Self.headers(for: $0) } ?? [:]
-        let request = self.request(path: path, method: "PUT", headers: headers, object: object)
+        let request = try self.request(path: path, method: "PUT", headers: headers, object: object)
         return try await self.process(request: request)
     }
 
@@ -62,8 +79,6 @@ class NetworkManager {
         }
 
         guard (200...299).contains(httpResponse.statusCode) else {
-            print("PV | statusCode should be 2xx, but is \(httpResponse.statusCode)")
-            print("PV | response = \(httpResponse)")
             throw Self.error(body: data)
         }
 
@@ -103,8 +118,8 @@ class NetworkManager {
         headers: [String: String?] = [:],
         query: [URLQueryItem] = [],
         object: Encodable? = nil
-    ) -> URLRequest {
-        var url = URL(string: "\(config.urlEndpoint)/api/client/\(path)")!
+    ) throws -> URLRequest {
+        guard var url = URL(string: "\(config.urlEndpoint)/api/client/\(path)") else { throw URLError(.badURL) }
         if !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             components.queryItems = (components.queryItems ?? []) + query
             url = components.url ?? url

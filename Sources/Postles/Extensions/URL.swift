@@ -10,3 +10,14 @@ extension URL {
         }
     }
 }
+
+extension URLComponents {
+    var effectivePort: Int? {
+        if let port { return port }
+        switch scheme?.lowercased() {
+        case "https": return 443
+        case "http": return 80
+        default: return nil
+        }
+    }
+}

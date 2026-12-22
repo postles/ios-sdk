@@ -22,11 +22,7 @@ public class Postles {
             if externalId != oldValue {
                 self.notificationCache.clear()
             }
-            if externalId != nil {
-                self.store?.set(externalId, forKey: StoreKey.externalId.rawValue)
-            } else {
-                self.store?.removeObject(forKey: StoreKey.externalId.rawValue)
-            }
+            self.keychain.set(externalId, forKey: StoreKey.externalId.rawValue)
         }
     }
     public var anonymousId: String {
@@ -55,6 +51,7 @@ public class Postles {
 
     var network: NetworkManager?
     private let store: UserDefaults?
+    private let keychain: Keychain
     private let notificationCache: NotificationCache
     private var lastInAppFetch: Date?
     private var foregroundObservers: [NSObjectProtocol] = []
@@ -70,17 +67,29 @@ public class Postles {
 
     public convenience init() {
         let store = UserDefaults(suiteName: "Postles")
-        self.init(store: store, cache: NotificationCache(store: store, directory: NotificationCache.defaultDirectory))
+        self.init(store: store, cache: NotificationCache(store: store, directory: NotificationCache.defaultDirectory), keychain: Keychain(service: "Postles"))
     }
 
-    init(store: UserDefaults?, cache: NotificationCache) {
+    init(store: UserDefaults?, cache: NotificationCache, keychain: Keychain) {
         self.store = store
         self.notificationCache = cache
-        self.deviceId = UUID().uuidString
-        self.externalId = self.store?.string(forKey: StoreKey.externalId.rawValue)
-        if let anonymousId = self.store?.string(forKey: StoreKey.anonymousId.rawValue) {
+        self.keychain = keychain
+
+        let deviceId = store?.string(forKey: StoreKey.deviceId.rawValue) ?? UUID().uuidString
+        store?.set(deviceId, forKey: StoreKey.deviceId.rawValue)
+        self.deviceId = deviceId
+
+        let externalIdKey = StoreKey.externalId.rawValue
+        if let legacyExternalId = store?.string(forKey: externalIdKey), keychain.set(legacyExternalId, forKey: externalIdKey) {
+            store?.removeObject(forKey: externalIdKey)
+        }
+
+        if let anonymousId = store?.string(forKey: StoreKey.anonymousId.rawValue) {
             self.anonymousId = anonymousId
+            self.externalId = keychain.string(forKey: externalIdKey) ?? store?.string(forKey: externalIdKey)
         } else {
+            // Keychain items outlive an uninstall, so a fresh install must not inherit the previous user
+            keychain.set(nil, forKey: externalIdKey)
             self.anonymousId = UUID().uuidString
             store?.set(self.anonymousId, forKey: StoreKey.anonymousId.rawValue)
         }
@@ -93,6 +102,7 @@ public class Postles {
     /// - Parameters:
     ///     - apiKey: A generated public API key
     ///     - urlEndpoint: The based domain of the hosted Postles instance
+    ///     - allowedSchemes: Schemes besides `https` that a tracked link may redirect to
     ///
     @discardableResult
     public static func initialize(
@@ -100,9 +110,10 @@ public class Postles {
         urlEndpoint: String,
         inAppDelegate: InAppDelegate? = nil,
         inAppCacheMaxAge: TimeInterval = Postles.defaultInAppCacheMaxAge,
+        allowedSchemes: [String] = [],
         launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Postles {
-        return Self.shared.initialize(apiKey: apiKey, urlEndpoint: urlEndpoint, inAppDelegate: inAppDelegate, inAppCacheMaxAge: inAppCacheMaxAge, launchOptions: launchOptions)
+        return Self.shared.initialize(apiKey: apiKey, urlEndpoint: urlEndpoint, inAppDelegate: inAppDelegate, inAppCacheMaxAge: inAppCacheMaxAge, allowedSchemes: allowedSchemes, launchOptions: launchOptions)
     }
 
     @discardableResult
@@ -111,13 +122,15 @@ public class Postles {
         urlEndpoint: String,
         inAppDelegate: InAppDelegate? = nil,
         inAppCacheMaxAge: TimeInterval = Postles.defaultInAppCacheMaxAge,
+        allowedSchemes: [String] = [],
         launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Postles {
         return self.initialize(config: Config(
             apiKey: apiKey,
             urlEndpoint: urlEndpoint,
             inAppDelegate: inAppDelegate,
-            inAppCacheMaxAge: inAppCacheMaxAge
+            inAppCacheMaxAge: inAppCacheMaxAge,
+            allowedSchemes: allowedSchemes
         ), launchOptions: launchOptions)
     }
 
@@ -527,17 +540,15 @@ public class Postles {
     /// that then needs to be unwrapped for navigation purposes. This method
     /// checks to see if a given URL is a Postles URL and if so, unwraps the url,
     /// triggers the unwrapped URL and calls the Postles API to register that the
-    /// URL was executed.
+    /// URL was executed. The unwrapped URL is only opened when it is `https` or
+    /// its scheme is listed in `allowedSchemes`.
     ///
     /// - Parameters:
     ///     - universalLink: The URL that the app is trying to open
     ///
     @discardableResult
     public func handle(universalLink: URL) -> Bool {
-        guard isPostlesDeepLink(url: universalLink.absoluteString),
-            let queryParams = universalLink.queryParameters,
-              let redirect = queryParams["r"]?.removingPercentEncoding,
-              let redirectUrl = URL(string: redirect) else {
+        guard let redirectUrl = self.redirectURL(for: universalLink) else {
             return false
         }
 
@@ -598,10 +609,30 @@ public class Postles {
     }
 
     public func isPostlesDeepLink(url: String) -> Bool {
-        guard let endpoint = self.config?.urlEndpoint else {
+        guard let endpoint = self.config?.urlEndpoint,
+              let base = URLComponents(string: endpoint),
+              let baseHost = base.host?.lowercased(),
+              let link = URLComponents(string: url) else {
             return false
         }
-        return url.starts(with: "\(endpoint)/c")
+        let clickPath = (base.path.hasSuffix("/") ? String(base.path.dropLast()) : base.path) + "/c"
+        return link.scheme?.lowercased() == base.scheme?.lowercased()
+            && link.host?.lowercased() == baseHost
+            && link.effectivePort == base.effectivePort
+            && link.path == clickPath
+    }
+
+    func redirectURL(for universalLink: URL) -> URL? {
+        guard isPostlesDeepLink(url: universalLink.absoluteString),
+              let redirect = URLComponents(url: universalLink, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "r" })?.value,
+              // The platform percent-encodes `r` before adding it to the query, so it is decoded once more here
+              let url = URL(string: redirect.removingPercentEncoding ?? redirect),
+              let scheme = url.scheme?.lowercased() else {
+            return nil
+        }
+        let allowedSchemes = Set((self.config?.allowedSchemes ?? []).map { $0.lowercased() })
+        return scheme == "https" || allowedSchemes.contains(scheme) ? url : nil
     }
 
     private func open(url: URL) {
