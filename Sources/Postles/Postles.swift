@@ -636,6 +636,11 @@ public class Postles {
     }
 
     private func open(url: URL) {
+        // NSUserActivity raises for a `webpageURL` that is not http or https
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
+            UIApplication.shared.open(url)
+            return
+        }
 
         let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
         activity.webpageURL = url
